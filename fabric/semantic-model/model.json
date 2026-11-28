@@ -1,0 +1,143 @@
+{
+  "name": "Group Pricing Analytics",
+  "description": "Semantic model over the GroupPricing Lakehouse SQL endpoint. Powers the actuarial pricing dashboard.",
+  "compatibilityLevel": 1604,
+  "tables": [
+    {
+      "name": "prices",
+      "description": "One row per priced policy per run.",
+      "source": {
+        "type": "DirectLake",
+        "lakehouse": "GroupPricing",
+        "table": "prices"
+      },
+      "columns": [
+        { "name": "policy_id",                "dataType": "string",   "description": "Unique policy identifier" },
+        { "name": "group_name",               "dataType": "string",   "description": "Name of the group scheme" },
+        { "name": "cover_amount",             "dataType": "int64",    "description": "Total cover in rands" },
+        { "name": "rate_per_thousand",        "dataType": "decimal",  "description": "Applied rate (R per R1,000)" },
+        { "name": "annual_premium",           "dataType": "decimal",  "description": "Calculated annual premium" },
+        { "name": "renewal_date",             "dataType": "dateTime", "description": "Policy renewal date" },
+        { "name": "rate_version",             "dataType": "string",   "description": "Rate table version applied" },
+        { "name": "priced_at",               "dataType": "dateTime", "description": "Timestamp of the pricing run" },
+        { "name": "status",                   "dataType": "string",   "description": "OK or ERROR" },
+        { "name": "run_date",                 "dataType": "dateTime", "description": "Pipeline run date partition" },
+        { "name": "province",                 "dataType": "string",   "description": "Province of the group" },
+        { "name": "premium_per_thousand_cover","dataType": "decimal",  "description": "Premium / (cover/1000)" }
+      ],
+      "measures": [
+        {
+          "name": "Total Premium",
+          "expression": "SUM(prices[annual_premium])",
+          "formatString": "R #,##0.00",
+          "description": "Sum of annual premiums across all selected policies."
+        },
+        {
+          "name": "Total Cover",
+          "expression": "SUM(prices[cover_amount])",
+          "formatString": "R #,##0",
+          "description": "Sum of cover amounts."
+        },
+        {
+          "name": "Policy Count",
+          "expression": "COUNTROWS(prices)",
+          "formatString": "#,##0",
+          "description": "Number of policies in the selection."
+        },
+        {
+          "name": "Avg Rate per Thousand",
+          "expression": "DIVIDE(SUM(prices[annual_premium]), SUM(prices[cover_amount]) / 1000, 0)",
+          "formatString": "R #,##0.00",
+          "description": "Weighted average rate: total premium / total units of cover."
+        },
+        {
+          "name": "Avg Premium per Policy",
+          "expression": "DIVIDE(SUM(prices[annual_premium]), COUNTROWS(prices), 0)",
+          "formatString": "R #,##0.00",
+          "description": "Average annual premium per policy."
+        },
+        {
+          "name": "Max Single Premium",
+          "expression": "MAX(prices[annual_premium])",
+          "formatString": "R #,##0.00",
+          "description": "Largest individual annual premium."
+        },
+        {
+          "name": "Cover Concentration %",
+          "expression": "DIVIDE(MAX(prices[cover_amount]), SUM(prices[cover_amount]), 0)",
+          "formatString": "0.0%",
+          "description": "Largest policy's share of total cover — a concentration risk indicator."
+        }
+      ]
+    },
+    {
+      "name": "errors",
+      "description": "Pricing failures for investigation.",
+      "source": {
+        "type": "DirectLake",
+        "lakehouse": "GroupPricing",
+        "table": "errors"
+      },
+      "columns": [
+        { "name": "policy_id",     "dataType": "string" },
+        { "name": "group_name",    "dataType": "string" },
+        { "name": "error_message", "dataType": "string" },
+        { "name": "run_date",      "dataType": "dateTime" }
+      ],
+      "measures": [
+        {
+          "name": "Error Count",
+          "expression": "COUNTROWS(errors)",
+          "formatString": "#,##0",
+          "description": "Number of pricing errors in the selection."
+        }
+      ]
+    },
+    {
+      "name": "run_summary",
+      "description": "One row per pipeline run — for the health tile.",
+      "source": {
+        "type": "DirectLake",
+        "lakehouse": "GroupPricing",
+        "table": "run_summary"
+      },
+      "columns": [
+        { "name": "run_date",        "dataType": "dateTime" },
+        { "name": "run_timestamp",   "dataType": "string" },
+        { "name": "total_policies",  "dataType": "int64" },
+        { "name": "ok_count",        "dataType": "int64" },
+        { "name": "error_count",     "dataType": "int64" },
+        { "name": "success_rate",    "dataType": "decimal" }
+      ],
+      "measures": [
+        {
+          "name": "Latest Run Date",
+          "expression": "MAX(run_summary[run_date])",
+          "formatString": "YYYY-MM-DD",
+          "description": "Most recent pipeline run."
+        },
+        {
+          "name": "Latest Success Rate",
+          "expression": "CALCULATE(MAX(run_summary[success_rate]), run_summary[run_date] = MAX(run_summary[run_date]))",
+          "formatString": "0.0%",
+          "description": "Success rate of the most recent run."
+        },
+        {
+          "name": "Avg Success Rate (4 Weeks)",
+          "expression": "AVERAGEX(TOPN(4, ALL(run_summary), run_summary[run_date], DESC), run_summary[success_rate])",
+          "formatString": "0.0%",
+          "description": "Rolling 4-week average success rate."
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "fromTable": "prices",
+      "fromColumn": "run_date",
+      "toTable": "run_summary",
+      "toColumn": "run_date",
+      "crossFilteringBehavior": "oneDirection"
+    }
+  ]
+}
