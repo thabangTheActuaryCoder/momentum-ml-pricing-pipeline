@@ -1,0 +1,21 @@
+{
+  "Comment": "Fires every Friday at 06:00 Johannesburg time (SAST = UTC+2).",
+  "Name": "weekly-pricing-schedule",
+  "ScheduleExpression": "cron(0 4 ? * FRI *)",
+  "ScheduleExpressionTimezone": "Africa/Johannesburg",
+  "FlexibleTimeWindow": {
+    "Mode": "OFF"
+  },
+  "Target": {
+    "Arn": "arn:aws:states:af-south-1:123456789012:stateMachine:group-pricing-pipeline",
+    "RoleArn": "arn:aws:iam::123456789012:role/eventbridge-stepfunctions-role",
+    "Input": {
+      "bucket": "momentum-group-pricing",
+      "policies_key": "input/policies/renewals_next_week.csv",
+      "rates_key": "input/rates/rate_table.csv",
+      "run_date": "<aws.scheduler.execution-id>"
+    }
+  },
+  "State": "ENABLED",
+  "Description": "Triggers the weekly group pricing Step Functions pipeline every Friday at 06:00 SAST."
+}

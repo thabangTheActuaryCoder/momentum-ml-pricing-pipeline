@@ -1,0 +1,63 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "GlueJobS3Access",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::momentum-group-pricing",
+        "arn:aws:s3:::momentum-group-pricing/*"
+      ]
+    },
+    {
+      "Sid": "GlueJobCloudWatchLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:af-south-1:123456789012:log-group:/aws-glue/*"
+    },
+    {
+      "Sid": "StepFunctionsGlueAccess",
+      "Effect": "Allow",
+      "Action": [
+        "glue:StartJobRun",
+        "glue:GetJobRun",
+        "glue:GetJobRuns",
+        "glue:BatchStopJobRun"
+      ],
+      "Resource": "arn:aws:glue:af-south-1:123456789012:job/group-pricing-job"
+    },
+    {
+      "Sid": "StepFunctionsSNSAccess",
+      "Effect": "Allow",
+      "Action": "sns:Publish",
+      "Resource": "arn:aws:sns:af-south-1:123456789012:pricing-alerts"
+    },
+    {
+      "Sid": "StepFunctionsS3ReadManifest",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::momentum-group-pricing/output/manifests/*"
+    },
+    {
+      "Sid": "EventBridgeInvokeStepFunctions",
+      "Effect": "Allow",
+      "Action": "states:StartExecution",
+      "Resource": "arn:aws:states:af-south-1:123456789012:stateMachine:group-pricing-pipeline"
+    },
+    {
+      "Sid": "LambdaS3ReadRates",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::momentum-group-pricing/input/rates/*"
+    }
+  ]
+}

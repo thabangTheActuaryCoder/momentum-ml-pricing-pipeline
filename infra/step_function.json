@@ -1,0 +1,98 @@
+{
+  "Comment": "Weekly group pricing pipeline — prices renewals, checks for errors, alerts on failures, publishes clean report.",
+  "StartAt": "RunGluePricingJob",
+  "States": {
+    "RunGluePricingJob": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {
+        "JobName": "group-pricing-job",
+        "Arguments": {
+          "--BUCKET.$": "$.bucket",
+          "--POLICIES_KEY.$": "$.policies_key",
+          "--RATES_KEY.$": "$.rates_key",
+          "--RUN_DATE.$": "$.run_date"
+        }
+      },
+      "ResultPath": "$.glue_result",
+      "Next": "ReadManifest",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "AlertGlueFailure",
+          "ResultPath": "$.error"
+        }
+      ]
+    },
+
+    "ReadManifest": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:s3:getObject",
+      "Parameters": {
+        "Bucket.$": "$.bucket",
+        "Key.$": "States.Format('output/manifests/run_date={}/manifest.json', $.run_date)"
+      },
+      "ResultSelector": {
+        "manifest.$": "States.StringToJson($.Body)"
+      },
+      "ResultPath": "$.manifest_result",
+      "Next": "CheckForErrors"
+    },
+
+    "CheckForErrors": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.manifest_result.manifest.error_count",
+          "NumericGreaterThan": 0,
+          "Next": "AlertPricingErrors"
+        }
+      ],
+      "Default": "NotifySuccess"
+    },
+
+    "AlertPricingErrors": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "arn:aws:sns:af-south-1:123456789012:pricing-alerts",
+        "Subject": "PRICING ERRORS — action required",
+        "Message.$": "States.Format('Run date: {}\\nErrors: {}\\nFailed policies: {}\\n\\nThe published report excludes these policies. Fix the rate table and rerun.', $.run_date, $.manifest_result.manifest.error_count, $.manifest_result.manifest.error_policy_ids)"
+      },
+      "ResultPath": "$.sns_result",
+      "Next": "PipelineComplete"
+    },
+
+    "AlertGlueFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "arn:aws:sns:af-south-1:123456789012:pricing-alerts",
+        "Subject": "PRICING JOB FAILED — no report produced",
+        "Message.$": "States.Format('The Glue pricing job failed on run date {}.\\nError: {}\\n\\nNo prices were published. Investigate and rerun.', $.run_date, $.error)"
+      },
+      "Next": "PipelineFailed"
+    },
+
+    "NotifySuccess": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "arn:aws:sns:af-south-1:123456789012:pricing-alerts",
+        "Subject.$": "States.Format('Pricing complete — {} policies priced', $.manifest_result.manifest.ok_count)",
+        "Message.$": "States.Format('Run date: {}\\nPolicies priced: {}\\nReport: s3://{}/{}', $.run_date, $.manifest_result.manifest.ok_count, $.bucket, $.manifest_result.manifest.output_key)"
+      },
+      "Next": "PipelineComplete"
+    },
+
+    "PipelineComplete": {
+      "Type": "Succeed"
+    },
+
+    "PipelineFailed": {
+      "Type": "Fail",
+      "Error": "GlueJobFailed",
+      "Cause": "The Glue pricing job encountered an unrecoverable error."
+    }
+  }
+}
