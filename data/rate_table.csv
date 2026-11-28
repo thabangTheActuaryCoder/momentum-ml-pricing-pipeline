@@ -1,0 +1,8 @@
+industry_code,scheme_type,rate_per_thousand,effective_from,effective_to,version,approved_by
+B05,employer,2.40,2024-01-01,2025-06-30,v2024.1,J. van der Merwe CA(SA)
+B05,employer,2.55,2025-07-01,9999-12-31,v2025.1,J. van der Merwe CA(SA)
+A01,voluntary,3.10,2024-01-01,9999-12-31,v2024.1,J. van der Merwe CA(SA)
+P85,employer,1.80,2024-01-01,9999-12-31,v2024.1,J. van der Merwe CA(SA)
+H52,employer,2.90,2024-01-01,2025-03-31,v2024.1,J. van der Merwe CA(SA)
+H52,employer,3.15,2025-04-01,9999-12-31,v2025.1,J. van der Merwe CA(SA)
+G47,voluntary,2.20,2024-01-01,9999-12-31,v2024.1,J. van der Merwe CA(SA)

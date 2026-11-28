@@ -1,0 +1,6 @@
+policy_id,group_name,province,industry_code,cover_amount,lives_covered,renewal_date,scheme_type
+GRP-2025-0012,Limpopo Mining Cooperative,LP,B05,10000000,342,2025-02-07,employer
+GRP-2025-0045,Cape Winelands Agricultural Trust,WC,A01,5000000,128,2025-02-07,voluntary
+GRP-2025-0078,Gauteng Teachers Mutual,GP,P85,2500000,567,2025-02-07,employer
+GRP-2025-0091,Durban Port Workers Fund,KZN,H52,15000000,891,2025-02-07,employer
+GRP-2025-0103,Free State Retail Union,FS,G47,750000,45,2025-02-07,voluntary
