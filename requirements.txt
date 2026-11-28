@@ -1,0 +1,3 @@
+pytest>=7.0
+boto3>=1.28
+diagrams>=0.23
