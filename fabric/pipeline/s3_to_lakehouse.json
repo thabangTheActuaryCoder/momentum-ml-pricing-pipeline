@@ -1,0 +1,112 @@
+{
+  "name": "S3-to-Lakehouse-Pricing-Sync",
+  "description": "Copies the weekly pricing output from AWS S3 into the Fabric Lakehouse. Triggered after each Friday pricing run completes.",
+  "activities": [
+    {
+      "name": "CopyPricesFromS3",
+      "type": "Copy",
+      "description": "Pull the latest prices.csv from the S3 output partition into the Lakehouse Files section.",
+      "source": {
+        "type": "AmazonS3",
+        "connection": "S3-MomentumGroupPricing",
+        "path": "momentum-group-pricing/output/prices/",
+        "fileFilter": "*.csv",
+        "recursively": true,
+        "format": {
+          "type": "DelimitedText",
+          "columnDelimiter": ",",
+          "firstRowAsHeader": true,
+          "quoteChar": "\""
+        }
+      },
+      "sink": {
+        "type": "Lakehouse",
+        "workspace": "Actuarial-Analytics",
+        "lakehouse": "GroupPricing",
+        "path": "Files/raw/prices/",
+        "format": {
+          "type": "Parquet"
+        }
+      },
+      "settings": {
+        "enableStaging": false,
+        "parallelCopies": 1
+      }
+    },
+    {
+      "name": "CopyErrorsFromS3",
+      "type": "Copy",
+      "description": "Pull any error records so the dashboard can show pricing failures.",
+      "source": {
+        "type": "AmazonS3",
+        "connection": "S3-MomentumGroupPricing",
+        "path": "momentum-group-pricing/output/errors/",
+        "fileFilter": "*.json",
+        "recursively": true,
+        "format": {
+          "type": "Json"
+        }
+      },
+      "sink": {
+        "type": "Lakehouse",
+        "workspace": "Actuarial-Analytics",
+        "lakehouse": "GroupPricing",
+        "path": "Files/raw/errors/",
+        "format": {
+          "type": "Parquet"
+        }
+      },
+      "settings": {
+        "enableStaging": false
+      }
+    },
+    {
+      "name": "CopyManifestsFromS3",
+      "type": "Copy",
+      "description": "Pull run manifests for the pipeline-health dashboard tile.",
+      "source": {
+        "type": "AmazonS3",
+        "connection": "S3-MomentumGroupPricing",
+        "path": "momentum-group-pricing/output/manifests/",
+        "fileFilter": "*.json",
+        "recursively": true,
+        "format": {
+          "type": "Json"
+        }
+      },
+      "sink": {
+        "type": "Lakehouse",
+        "workspace": "Actuarial-Analytics",
+        "lakehouse": "GroupPricing",
+        "path": "Files/raw/manifests/",
+        "format": {
+          "type": "Parquet"
+        }
+      }
+    },
+    {
+      "name": "RunTransformNotebook",
+      "type": "Notebook",
+      "description": "Transform raw files into curated Delta tables for the SQL endpoint.",
+      "dependsOn": [
+        { "activity": "CopyPricesFromS3", "conditions": ["Succeeded"] },
+        { "activity": "CopyErrorsFromS3", "conditions": ["Succeeded", "Skipped"] },
+        { "activity": "CopyManifestsFromS3", "conditions": ["Succeeded"] }
+      ],
+      "notebook": {
+        "workspace": "Actuarial-Analytics",
+        "name": "transform_pricing_data"
+      }
+    }
+  ],
+  "schedule": {
+    "description": "Runs every Friday at 07:00 SAST, one hour after the AWS pricing pipeline, giving Glue time to finish.",
+    "recurrence": {
+      "frequency": "Week",
+      "interval": 1,
+      "daysOfWeek": ["Friday"],
+      "startTime": "07:00",
+      "timeZone": "South Africa Standard Time"
+    }
+  }
+}
