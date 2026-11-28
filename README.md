@@ -1,8 +1,9 @@
-# Group Pricing Pipeline — Excel to AWS
+# Group Pricing Pipeline — Excel to AWS + Fabric
 
 A hands-on project that migrates a South African group insurer's Excel-based
-pricing process onto AWS.  Built for interview preparation (Momentum Corporate
-ML Engineer role) using synthetic data.
+pricing process onto AWS, with Microsoft Fabric for reporting and dashboards.
+Built for interview preparation (Momentum Corporate ML Engineer role) using
+synthetic data.
 
 **Scenario:** Every Friday at 06:00 Johannesburg time, the insurer prices group
 policies renewing the following week.  One example policy — Limpopo Mining
@@ -19,7 +20,8 @@ giving an expected annual premium of **R24,000**.
 4. [Success and Failure Demos](#4-success-and-failure-demos)
 5. [What You Own in Production](#5-what-you-own-in-production)
 6. [Real-Time Extension](#6-real-time-extension)
-7. [Interview Answer](#7-interview-answer)
+7. [Fabric Reporting Layer](#7-fabric-reporting-layer)
+8. [Interview Answer](#8-interview-answer)
 
 ---
 
@@ -58,27 +60,40 @@ giving an expected annual premium of **R24,000**.
  │  SNS Topic        │── email │  Underwriter      │
  │  pricing-alerts   │────────►│  (reviews report) │
  └──────────────────┘         └──────────────────┘
+
+                        ┌─── Microsoft Fabric (Fri 07:00 SAST) ───┐
+                        │                                          │
+ S3 output/prices/ ────►│  Data Pipeline ──► Lakehouse ──► Power BI│──► Actuary
+ S3 output/errors/  ────►│  (Copy + Spark)   (Delta)    (Direct   │    Management
+ S3 output/manifests/ ──►│                               Lake)    │
+                        └──────────────────────────────────────────┘
 ```
 
 **Data flow (solid arrows):** EventBridge triggers Step Functions → Step
 Functions starts the Glue job → Glue reads policies and rates from S3 →
 Glue writes priced output and errors to separate S3 keys → Step Functions
 reads the manifest to decide the alert path → SNS emails the underwriter.
+One hour later, a Fabric Data Pipeline copies the S3 output into the
+Lakehouse as Delta tables, which Power BI reads via Direct Lake.
 
 **Failure path:** If the Glue job crashes, Step Functions catches the error
 and sends an alert via SNS.  If pricing succeeds but some policies have
 missing rates, those errors are written to `output/errors/` and kept out of
-the published report.  The alert email lists the failed policy IDs.
+the published report.  The alert email lists the failed policy IDs.  The
+Fabric pipeline still runs — the dashboard shows the error count tile in red.
 
 ### Where to find each piece
 
-| Component          | What it does                        | AWS doc |
-|--------------------|-------------------------------------|---------|
+| Component          | What it does                        | Doc |
+|--------------------|-------------------------------------|-----|
 | EventBridge Scheduler | Fires every Friday at 06:00 SAST | [EventBridge Scheduler](https://docs.aws.amazon.com/scheduler/latest/UserGuide/what-is-scheduler.html) |
 | Step Functions     | Orchestrates Glue → check → alert   | [Step Functions](https://docs.aws.amazon.com/step-functions/latest/dg/welcome.html) |
 | AWS Glue           | Runs the Python pricing script      | [Glue Python Shell](https://docs.aws.amazon.com/glue/latest/dg/add-job-python.html) |
 | S3                 | Stores inputs, outputs, manifests   | [S3 User Guide](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html) |
 | SNS                | Sends email alerts                  | [SNS Developer Guide](https://docs.aws.amazon.com/sns/latest/dg/welcome.html) |
+| Fabric Lakehouse   | Stores Delta tables for analytics   | [Lakehouse overview](https://learn.microsoft.com/en-us/fabric/data-engineering/lakehouse-overview) |
+| Fabric Data Pipeline | Copies S3 → Lakehouse weekly     | [Data Pipeline](https://learn.microsoft.com/en-us/fabric/data-factory/activity-overview) |
+| Power BI (Direct Lake) | Dashboard for actuaries / mgmt | [Direct Lake](https://learn.microsoft.com/en-us/power-bi/enterprise/directlake-overview) |
 
 > To generate PNG diagrams: `pip install diagrams && python architecture/diagrams.py`
 
@@ -456,6 +471,8 @@ After the rerun, the report has all 5 policies and the email says
 | Investigate pricing errors  | **R** | C  |    |    |
 | Reconcile against Excel     | **R** | **A** |    |    |
 | Sign off on prices          |    | **R** |    |    |
+| Maintain Fabric pipeline    | **R** |    | C  | I  |
+| Build / update Power BI     | **R** | C  |    |    |
 
 R = Responsible, A = Accountable, C = Consulted, I = Informed.
 
@@ -632,7 +649,200 @@ is sufficient and the Lambda adds unnecessary cost and operational surface.
 
 ---
 
-## 7. Interview Answer
+## 7. Fabric Reporting Layer
+
+AWS handles the pricing computation; Microsoft Fabric handles reporting.
+The actuary and management never log into AWS — they open a Power BI
+dashboard that reads from the Fabric Lakehouse.
+
+### 7.1 Why Fabric?
+
+| Concern                | AWS answer          | Fabric answer                      |
+|------------------------|---------------------|------------------------------------|
+| Compute pricing        | Glue + pricing.py   | —                                  |
+| Store raw output       | S3 (versioned)      | Lakehouse Files/ (copy from S3)    |
+| Curated analytics store| —                   | Lakehouse Delta Tables/            |
+| SQL access             | Athena (extra setup) | SQL analytics endpoint (automatic) |
+| Dashboards             | QuickSight           | Power BI (already licensed)        |
+| Row-level security     | IAM (complex)       | Power BI RLS (familiar to team)    |
+
+Momentum likely already has Microsoft 365 and Power BI licences.  Fabric
+adds the Lakehouse and Direct Lake mode without needing a separate data
+warehouse.
+
+### 7.2 Architecture — Fabric detail
+
+```
+ ┌──────────────────────┐
+ │  S3                   │
+ │  output/prices/       │──┐
+ │  output/errors/       │──┤
+ │  output/manifests/    │──┘
+ └──────────────────────┘   │
+                            │  S3 connector (Copy Activity)
+                            ▼
+ ┌─── Fabric: Actuarial-Analytics Workspace ─────────────────────────┐
+ │                                                                    │
+ │  ┌────────────────┐    ┌──────────────────┐    ┌───────────────┐  │
+ │  │ Data Pipeline   │───►│ Lakehouse        │───►│ SQL Analytics │  │
+ │  │ S3→Lakehouse    │    │ Files/raw/       │    │ Endpoint      │  │
+ │  │ (Fri 07:00)     │    │ Tables/prices    │    │ (auto)        │  │
+ │  └────────────────┘    │ Tables/errors    │    └───────┬───────┘  │
+ │         │               │ Tables/run_summary│           │          │
+ │         ▼               └──────────────────┘           ▼          │
+ │  ┌────────────────┐                          ┌───────────────┐    │
+ │  │ Spark Notebook  │                          │ Semantic Model│    │
+ │  │ transform_      │                          │ Direct Lake   │    │
+ │  │ pricing_data    │                          │ DAX measures  │    │
+ │  └────────────────┘                          └───────┬───────┘    │
+ │                                                       │            │
+ │                                              ┌───────▼───────┐    │
+ │                                              │ Power BI       │    │
+ │                                              │ Dashboard      │    │
+ │                                              │ 3 pages        │    │
+ │                                              └───────┬───────┘    │
+ └──────────────────────────────────────────────────────┼────────────┘
+                                                        │
+                                          ┌─────────────┼──────────────┐
+                                          ▼             ▼              ▼
+                                     Actuary     Underwriter     Management
+```
+
+### 7.3 Set up the Fabric Lakehouse
+
+**Open:** Fabric portal (app.fabric.microsoft.com) → Workspaces → New workspace
+
+| Setting        | Value                      |
+|----------------|----------------------------|
+| Name           | `Actuarial-Analytics`      |
+| Licence mode   | Fabric capacity (or trial) |
+
+Create a Lakehouse inside the workspace:
+
+| Setting   | Value           |
+|-----------|-----------------|
+| Name      | `GroupPricing`  |
+
+This gives you:
+- **Files/** — unstructured storage (raw Parquet lands here).
+- **Tables/** — managed Delta tables (exposed via SQL endpoint).
+- **SQL analytics endpoint** — created automatically; query with T-SQL.
+
+> Doc: [Create a Lakehouse](https://learn.microsoft.com/en-us/fabric/data-engineering/create-lakehouse)
+
+### 7.4 Connect S3 to Fabric
+
+**Open:** Actuarial-Analytics workspace → New → Data pipeline → `S3-to-Lakehouse-Pricing-Sync`
+
+Create an **Amazon S3 connection**:
+
+| Setting          | Value                                              |
+|------------------|----------------------------------------------------|
+| Connection name  | `S3-MomentumGroupPricing`                          |
+| Access key ID    | (IAM user with `s3:GetObject` + `s3:ListBucket`)   |
+| Secret access key| (stored in Fabric connection vault)                |
+| Bucket           | `momentum-group-pricing`                           |
+
+Add three **Copy activities** (see `fabric/pipeline/s3_to_lakehouse.json`):
+
+1. **CopyPricesFromS3** — `output/prices/**/*.csv` → `Files/raw/prices/` (Parquet)
+2. **CopyErrorsFromS3** — `output/errors/**/*.json` → `Files/raw/errors/` (Parquet)
+3. **CopyManifestsFromS3** — `output/manifests/**/*.json` → `Files/raw/manifests/` (Parquet)
+
+Then add a **Notebook activity** that runs `transform_pricing_data` after all
+three copies succeed.
+
+**Schedule:** Friday 07:00 SAST — one hour after the AWS pricing pipeline,
+giving Glue time to finish.
+
+**How you know it worked:** After the pipeline runs, open the Lakehouse and
+check Tables/.  You should see `prices`, `errors` and `run_summary` tables.
+Click the SQL analytics endpoint and run:
+
+```sql
+SELECT policy_id, group_name, annual_premium, rate_version, run_date
+FROM GroupPricing.prices
+WHERE run_date = '2025-01-31'
+ORDER BY annual_premium DESC;
+```
+
+Expected: 5 rows, GRP-2025-0091 at R43,500 on top, GRP-2025-0012 at R24,000.
+
+> Doc: [S3 connector](https://learn.microsoft.com/en-us/fabric/data-factory/connector-amazon-s3-overview)
+> Doc: [Copy activity](https://learn.microsoft.com/en-us/fabric/data-factory/copy-data-activity)
+
+### 7.5 The Spark notebook
+
+`fabric/notebook/transform_pricing_data.py` runs inside Fabric's Spark
+environment.  It reads the raw Parquet files, enriches them (adds province,
+premium per unit), and writes three Delta tables:
+
+| Delta table     | Contents                                 | Rows per run |
+|-----------------|------------------------------------------|-------------|
+| `prices`        | One row per priced policy per run        | 5           |
+| `errors`        | Pricing failures with error messages     | 0–n         |
+| `run_summary`   | One row per pipeline run (health metrics)| 1           |
+
+The SQL analytics endpoint exposes these tables immediately — no extra
+configuration needed.
+
+### 7.6 The semantic model and DAX measures
+
+`fabric/semantic-model/model.json` defines the Power BI semantic model in
+**Direct Lake** mode.  Direct Lake reads Delta tables directly from the
+Lakehouse — no data import, no scheduled refresh.
+
+Key DAX measures:
+
+| Measure                 | DAX                                                       | Purpose                        |
+|-------------------------|-----------------------------------------------------------|--------------------------------|
+| Total Premium           | `SUM(prices[annual_premium])`                             | Headline card                  |
+| Avg Rate per Thousand   | `DIVIDE(SUM([annual_premium]), SUM([cover_amount])/1000)` | Weighted average rate          |
+| Cover Concentration %   | `DIVIDE(MAX([cover_amount]), SUM([cover_amount]))`        | Largest policy's share of risk |
+| Latest Success Rate     | (see model.json)                                          | Pipeline health card           |
+| Avg Success Rate (4 Wk) | `AVERAGEX(TOPN(4, ...), [success_rate])`                  | Rolling health trend           |
+
+### 7.7 The Power BI dashboard
+
+See `fabric/semantic-model/dashboard_layout.md` for the full layout.  Three pages:
+
+**Page 1 — Executive Summary:**
+Three cards (Total Premium, Policy Count, Total Cover), bar chart by province,
+donut by rate version, detail table, error count card (red when > 0).
+
+**Page 2 — Trends:**
+Line charts of Total Premium, Avg Rate and Policy Count over time.
+Area chart for Cover Concentration % (risk monitoring).
+
+**Page 3 — Pipeline Health:**
+Latest Run Date, Latest Success Rate, 4-week rolling average,
+line chart of OK vs error counts, error detail table.
+
+**Row-level security:** Regional underwriters see only their province.
+The head actuary and ML engineer see everything.
+
+### 7.8 Build the dashboard in Power BI
+
+1. Open Power BI Desktop (or Power BI in Fabric).
+2. **Get Data → OneLake data hub → GroupPricing Lakehouse**.
+3. Select `prices`, `errors`, `run_summary`.  Choose **Direct Lake** mode.
+4. Create the DAX measures from the semantic model definition.
+5. Build the three report pages following the layout in `dashboard_layout.md`.
+6. **Publish** to the `Actuarial-Analytics` workspace.
+7. Set up **Row-Level Security** in the service:
+   - Role: "Province Viewer" with filter `prices[province] = USERPRINCIPALNAME()` mapping.
+   - Assign regional underwriters to the role.
+
+**How you know it worked:** Open the published report.  The slicer defaults
+to the latest `run_date`.  The Total Premium card reads R88,650.00
+(sum of all five sample policies).  Filtering to Limpopo shows R24,000.00.
+
+> Doc: [Direct Lake overview](https://learn.microsoft.com/en-us/power-bi/enterprise/directlake-overview)
+> Doc: [Row-level security](https://learn.microsoft.com/en-us/power-bi/enterprise/service-admin-rls)
+
+---
+
+## 8. Interview Answer
 
 > **"Walk me through how you'd move an Excel pricing process onto AWS."**
 
@@ -650,6 +860,14 @@ check whether any policies failed, and sends an SNS email to the
 underwriting team with either a success summary or the list of failed
 policy IDs.  EventBridge Scheduler triggers this every Friday at six in
 the morning Johannesburg time.
+
+For reporting, I connect the S3 output to a Microsoft Fabric Lakehouse.  A
+Fabric Data Pipeline copies the priced output into Delta tables an hour after
+the AWS run.  Power BI reads those tables in Direct Lake mode — no import
+refresh, no extra data warehouse.  The actuaries get a three-page dashboard
+showing total premium by province, rate trends over time, and a pipeline
+health tile that turns red when any policy fails to price.  Row-level
+security limits regional underwriters to their own province.
 
 Before go-live, I run both systems in parallel and reconcile every premium
 row-by-row.  The actuary signs off that the Python engine matches Excel
@@ -688,6 +906,14 @@ momentum-ml-pricing-pipeline/
 │   ├── step_function.json        # Step Functions ASL definition
 │   ├── eventbridge_schedule.json # EventBridge cron schedule
 │   └── iam_policy.json           # Least-privilege IAM policies
+├── fabric/
+│   ├── pipeline/
+│   │   └── s3_to_lakehouse.json  # Data Pipeline: S3 → Lakehouse
+│   ├── notebook/
+│   │   └── transform_pricing_data.py  # Spark notebook for Delta tables
+│   └── semantic-model/
+│       ├── model.json            # Semantic model + DAX measures
+│       └── dashboard_layout.md   # Power BI report layout spec
 └── scripts/
     ├── package_glue.sh           # Package Glue job for S3
     └── reconcile.py              # Reconcile Python vs Excel output
